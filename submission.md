@@ -112,3 +112,16 @@ Not one of the five tracked issues, but I hit it trying to replay darius's step 
 **The root cause:** `playlist_entries` isn't a plain join table — it carries required `position` and `added_by` columns — but `add_to_playlist()` treated it like one via the ORM relationship append, which has no way to populate those extra columns. Every runtime song-add hits the NOT NULL constraint on `position`.
 
 **My fix and side-effect check:** Replaced the relationship append with an explicit `playlist_entries.insert()` that sets `position = max(position in this playlist) + 1` (via `coalesce(max(...), 0) + 1`, so the first song in an empty playlist gets position 1) and `added_by = added_by_user_id`. The `if song not in playlist.songs` duplicate guard stays. Side-effect check over HTTP: add → 201, playlist count goes 7 → 8, the new song appears at the end (positions stay contiguous so Issue #5's ordering is unaffected), the sharer's `song_added_to_playlist` notification fires (Issue #4's "working" path now actually works end to end), and re-adding the same song is a no-op that doesn't duplicate or renumber. Full pytest suite passes.
+
+---
+
+## Regression Tests
+
+Issues #1, #3 and #5 already had tests in the starter that catch them (`test_streak_increments_on_sunday`, `test_search_no_duplicates_multi_tag_song`, `test_playlist_returns_all_songs`), so I wrote regression tests for the two issues that had **no** coverage:
+
+- **`tests/test_feed.py`** (Issue #2) — the key one is `test_yesterday_evening_listen_is_excluded`: a friend's listening event at 23:59 yesterday must not appear in listening-now, plus the other side of the boundary (00:01 today does appear), a mixed today/yesterday case, and a guard that `get_activity_feed` still returns old events (it's deliberately unfiltered).
+- **`tests/test_notifications.py`** (Issue #4) — `test_rating_notifies_the_sharer` is the test that would have caught the bug before it shipped: friend rates a shared song → sharer has exactly one `song_rated` notification naming the rater and the song. Plus: rating your own song doesn't self-notify, re-rating updates the same Rating row, and the playlist-add notification path (which also exercises the bonus position fix) works.
+
+I checked these tests actually catch the bugs by temporarily restoring the pre-fix service files and re-running: `test_yesterday_evening_listen_is_excluded`, `test_mixed_friends_only_today_shown`, `test_rating_notifies_the_sharer`, and `test_playlist_add_notifies_the_sharer` all fail on the buggy code and pass on the fixed code.
+
+Full suite after all fixes: **21 passed** (`pytest tests/`).
