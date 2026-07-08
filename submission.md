@@ -2,7 +2,17 @@
 
 ## AI Usage
 
-(writing this section at the end, after milestone 4 — see below)
+Being upfront: I leaned on an AI coding assistant (Claude) heavily for this project, at every stage, not just for code generation.
+
+**What I asked it to do:**
+- Read the codebase and trace call chains for me (route → service → model) during orientation, e.g. "trace what happens when a user rates a song" — that trace is where the missing `create_notification` call in `rate_song()` first became visible, before I'd even opened Issue #4.
+- Explain Python/SQLAlchemy behavior I wasn't sure about: what `weekday()` returns for Sunday (6, not 0 or 7), and why a JOIN makes the same entity come back multiple times (row fan-out).
+- Write the little reproduction/verification scripts (calling `update_listening_streak()` with hand-picked Saturday/Sunday datetimes, inserting a listening event at 23:00 yesterday, probing the search query's raw row count) and the regression tests.
+- Draft the fixes and the RCA entries in this doc.
+
+**What it helped me understand:** the join fan-out mechanics behind Issue #3, why Issue #2 is a "sliding window vs calendar day" distinction rather than a wrong threshold number, and that notifications in this app are an explicit per-action convention (nothing automatic), which is the real root cause framing for Issue #4.
+
+**Where I had to verify or where it wasn't enough:** Everything got verified by actually running code — repro scripts before touching anything, boundary checks on both sides after each fix, and the full pytest suite (21 passing). Two places verification genuinely mattered: (1) Issue #3 did *not* reproduce at the HTTP level the way the report describes on my installed SQLAlchemy version — the legacy Query API deduplicates entities — so the "3 duplicate results" claim had to be chased down to the raw row level (`query.count()` == 3) instead of taken at face value; an unverified explanation would have been wrong about what a user actually sees on this setup. (2) The POST add-song endpoint turned out to be broken (500) in a way none of the five issue reports mention, which we only caught because the repro steps were actually executed instead of assumed. The new regression tests were also run against the pre-fix code to prove they fail there, not just pass on the fixed code.
 
 ---
 
